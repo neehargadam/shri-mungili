@@ -126,6 +126,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   padding:12px 18px;border-radius:14px;font-weight:600;max-width:90vw;text-align:center;z-index:30}
 .spinner{display:inline-block;width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--maroon);border-radius:50%;animation:s .8s linear infinite;vertical-align:-3px;margin-right:6px}
 @keyframes s{to{transform:rotate(360deg)}}
+.bigspin{width:56px;height:56px;margin:0 auto;border:5px solid var(--line);border-top-color:#e1306c;border-radius:50%;animation:s .9s linear infinite}
 </style>
 </head>
 <body>
@@ -152,14 +153,8 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
           <img id="preview" alt="Muggu photo">
           <span class="badge" id="badge">✨ మెరుగుపరిచాం · నొక్కి పట్టి అసలు చూడండి</span>
         </div>
-        <div class="seg" role="group" aria-label="Photo shape">
-          <button data-aspect="0.8" aria-pressed="true">పొడవు 4:5</button>
-          <button data-aspect="1" aria-pressed="false">చతురస్రం 1:1</button>
-          <button data-aspect="0" aria-pressed="false">పూర్తి ఫోటో</button>
-        </div>
         <div class="seg" role="group" aria-label="Enhancement">
-          <button data-strength="1" aria-pressed="true">✨ మెరుగు</button>
-          <button data-strength="0.5" aria-pressed="false">కొంచెం</button>
+          <button data-strength="1" aria-pressed="true">✨ మెరుగుపరిచిన ఫోటో</button>
           <button data-strength="0" aria-pressed="false">అసలు ఫోటో</button>
         </div>
 
@@ -172,9 +167,9 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
         </div>
       </div>
 
-      <button class="big ig" id="btnPost"><span class="em">📤</span><span>Instagram లో పెట్టండి<small>Post to Instagram</small></span></button>
+      <button class="big ig" id="btnPost"><span class="em">📤</span><span id="postLabel">Instagram లో పోస్ట్ చేయండి<small>Post to Instagram</small></span></button>
 
-      <div class="steps">
+      <div class="steps hidden" id="shareSteps">
         <b>తర్వాత ఇలా చేయండి:</b>
         <ol>
           <li>Instagram ఎంచుకోండి → <b>Feed</b> నొక్కండి</li>
@@ -182,6 +177,39 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
           <li>Caption దగ్గర వేలు నొక్కి పట్టి <b>Paste</b> నొక్కండి</li>
           <li><b>Share</b> నొక్కండి ✅</li>
         </ol>
+      </div>
+    </section>
+
+    <section id="busySection" class="hidden">
+      <div class="card empty" style="padding:40px 16px">
+        <div class="bigspin"></div>
+        <div style="font-size:1.2rem;font-weight:700;margin-top:16px" id="busyText">పోస్ట్ చేస్తున్నాం…</div>
+        <div class="hint" style="margin-top:6px">దయచేసి ఆగండి, యాప్ మూసేయకండి<br>Please wait, don't close the app</div>
+      </div>
+    </section>
+
+    <section id="doneSection" class="hidden">
+      <div class="card empty" style="padding:32px 16px">
+        <div style="font-size:3.5rem">✅</div>
+        <div style="font-size:1.4rem;font-weight:700;color:var(--good)">పోస్ట్ అయింది!</div>
+        <div class="hint" style="margin-top:4px" id="doneWho">Posted to Instagram</div>
+        <img id="doneImg" alt="" style="width:60%;max-width:240px;border-radius:12px;margin:16px auto 8px;display:block">
+        <div class="row" style="margin-top:12px">
+          <a class="small linkbtn" id="doneLink" href="#" target="_blank" rel="noopener">📱 Instagram లో చూడండి</a>
+          <button class="small primary" id="btnDoneNew">🌸 మరో ముగ్గు</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="failSection" class="hidden">
+      <div class="card empty" style="padding:28px 16px">
+        <div style="font-size:3rem">⚠️</div>
+        <div style="font-size:1.2rem;font-weight:700">పోస్ట్ కాలేదు</div>
+        <div class="hint" style="margin-top:6px" id="failMsg"></div>
+        <div class="row" style="margin-top:14px">
+          <button class="small primary" id="btnRetry">🔄 మళ్ళీ ప్రయత్నించండి</button>
+          <button class="small" id="btnFailBack">↩️ వెనక్కి</button>
+        </div>
       </div>
     </section>
   </div>
@@ -301,6 +329,9 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <label class="lbl" for="igToken">Instagram access token</label>
     <input type="password" id="igToken" placeholder="IGAA…">
     <div class="hint" id="tokenInfo">From the Meta developer dashboard (see SETUP.md). The app renews it automatically every week while you use it.</div>
+    <label class="lbl" for="imgbbKey">ImgBB API key (free, for automatic posting)</label>
+    <input type="password" id="imgbbKey" placeholder="from api.imgbb.com">
+    <div class="hint">Instagram can only pick up a photo from a web link. The app puts the photo on ImgBB for 10 minutes; it is deleted automatically after that. With the Instagram token and this key, posting is one tap. Without them, the app falls back to the Share menu.</div>
     <label class="lbl" for="igVersion">Graph API version</label>
     <input type="text" id="igVersion">
 

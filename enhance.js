@@ -156,19 +156,38 @@ const Enhance = (() => {
   }
 
   /* Public: returns { canvas, blob, b64Small, style } */
+  /* The whole photo is always kept (no cropping).
+     Instagram only accepts shapes between 4:5 (portrait) and 1.91:1 (landscape). A photo outside that range
+     (most phone photos are 3:4) is placed on a 4:5 canvas and the small gaps are filled with a soft blurred
+     copy of the same photo. */
   async function process(file, opts){
-    const { aspect = 4/5, strength = 1, bitmap } = opts || {};
+    const { strength = 1, bitmap } = opts || {};
     const src = bitmap || await loadBitmap(file);
-    const iw=W(src), ih=H(src);
+    const iw=W(src), ih=H(src), r = iw/ih;
     const m = measure(src);
-    const subject = aspect ? findSubject(src) : null;
-    const r = cropRect(iw, ih, subject, aspect);
-    const outW = aspect ? 1080 : Math.round(Math.min(1440, Math.max(r.w, r.h)) * (r.w>=r.h ? 1 : r.w/r.h));
-    const outH = aspect ? Math.round(1080/aspect) : Math.round(outW * r.h / r.w);
+    const fr = Math.min(1.91, Math.max(0.8, r));             // final shape Instagram will accept
+    const outW = 1080, outH = Math.round(outW/fr);
+    let pw, ph;                                               // size of the photo inside the frame
+    if (r < fr){ ph = outH; pw = Math.round(ph*r); } else { pw = outW; ph = Math.round(pw/r); }
+
+    const photo = document.createElement("canvas"); photo.width=pw; photo.height=ph;
+    const px = photo.getContext("2d", { willReadFrequently:true }); px.imageSmoothingQuality="high";
+    px.drawImage(src, 0, 0, pw, ph);
+    if (strength > 0) adjust(photo, m, strength);
+
     const c = document.createElement("canvas"); c.width=outW; c.height=outH;
-    const x = c.getContext("2d", { willReadFrequently:true }); x.imageSmoothingQuality="high";
-    x.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, outW, outH);
-    if (strength > 0) adjust(c, m, strength);
+    const x = c.getContext("2d"); x.imageSmoothingQuality="high";
+    if (pw < outW || ph < outH){
+      // soft background: shrink the photo to a few pixels (cover), then scale up in two steps = blur that works on every phone
+      const tw = 24, th = Math.max(1, Math.round(24*outH/outW));
+      const t = document.createElement("canvas"); t.width=tw; t.height=th;
+      const s = Math.max(tw/pw, th/ph);
+      t.getContext("2d").drawImage(photo, (tw-pw*s)/2, (th-ph*s)/2, pw*s, ph*s);
+      const t2 = canvasOf(t, tw*6, th*6);
+      x.drawImage(t2, 0, 0, outW, outH);
+      x.fillStyle = "rgba(0,0,0,0.25)"; x.fillRect(0, 0, outW, outH);
+    }
+    x.drawImage(photo, Math.round((outW-pw)/2), Math.round((outH-ph)/2));
     return { canvas:c, style: m.avgSat > 0.22 ? "colorful" : "line", bitmap: src };
   }
 

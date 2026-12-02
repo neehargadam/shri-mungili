@@ -328,6 +328,7 @@ Return JSON only: {"tips":["...","..."]}` }]);
   });
   return {
     show(){ if (data && data.demo) return; load(false); },
+    refreshToken: maybeRefreshToken,
     reload(){ load(true); },
     onSettingsChanged(){ data = null; if (!$("tabStats").classList.contains("hidden")) load(false); }
   };

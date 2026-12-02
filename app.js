@@ -174,14 +174,14 @@ Return JSON only:
 }
 
 /* ============ Post flow ============ */
-const cur = { original:null, bitmap:null, file:null, b64:"", style:"line", aspect:0.8, strength:1, origUrl:"", enhUrl:"" };
+const cur = { original:null, bitmap:null, file:null, b64:"", style:"line", strength:1, origUrl:"", enhUrl:"" };
 
 function toast(msg, ms=2600){ const t=$("toast"); t.textContent=msg; t.classList.remove("hidden");
   clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.add("hidden"), ms); }
 
 async function render(){
-  const enh = await Enhance.process(cur.original, { aspect: cur.aspect || 0, strength: cur.strength, bitmap: cur.bitmap });
-  const raw = cur.strength ? await Enhance.process(cur.original, { aspect: cur.aspect || 0, strength: 0, bitmap: cur.bitmap }) : enh;
+  const enh = await Enhance.process(cur.original, { strength: cur.strength, bitmap: cur.bitmap });
+  const raw = cur.strength ? await Enhance.process(cur.original, { strength: 0, bitmap: cur.bitmap }) : enh;
   cur.bitmap = enh.bitmap; cur.style = enh.style;
   cur.file = await Enhance.toFile(enh.canvas, `muggu-${iso(new Date())}.jpg`);
   if (cur.enhUrl) URL.revokeObjectURL(cur.enhUrl);
@@ -199,7 +199,7 @@ async function onFile(e){
   try{
     cur.original = f; cur.bitmap = null;
     $("status").innerHTML = '<span class="spinner"></span>ఫోటో మెరుగుపరుస్తున్నాం…';
-    $("pickSection").classList.add("hidden"); $("postSection").classList.remove("hidden");
+    showSection("postSection"); updatePostButton();
     const canvas = await render();
     cur.b64 = Enhance.smallB64(canvas);
     window.scrollTo({ top:0, behavior:"smooth" });
@@ -221,7 +221,19 @@ async function generate(){
   $("btnPost").disabled = false;
 }
 
-function restart(){ $("postSection").classList.add("hidden"); $("pickSection").classList.remove("hidden"); }
+function showSection(id){
+  ["pickSection","postSection","busySection","doneSection","failSection"].forEach(x => $(x).classList.toggle("hidden", x!==id));
+  window.scrollTo({ top:0 });
+}
+function restart(){ showSection("pickSection"); }
+const autoReady = () => !!(store.get("igToken","").trim() && store.get("imgbbKey","").trim());
+function updatePostButton(){
+  const h = store.get("pageName","@shri.mungili").trim() || "Instagram";
+  $("postLabel").innerHTML = autoReady()
+    ? `${h.startsWith("@")?h:"@"+h} లో పోస్ట్ చేయండి<small>One tap, posts directly with the caption</small>`
+    : `Instagram లో పెట్టండి<small>Post to Instagram (Share menu)</small>`;
+  $("shareSteps").classList.toggle("hidden", autoReady());
+}
 
 async function copyText(t){
   try{ await navigator.clipboard.writeText(t); return true; }catch(e){
@@ -229,7 +241,72 @@ async function copyText(t){
     let ok=false; try{ ok=document.execCommand("copy"); }catch(_){} ta.remove(); return ok; }
 }
 
+/* ============ Automatic posting (Instagram API) ============ */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function igCall(method, path, params={}){
+  const ver = store.get("igVersion", DEFAULT_IG_VERSION).trim() || DEFAULT_IG_VERSION;
+  const body = new URLSearchParams({ ...params, access_token: store.get("igToken","").trim() });
+  const url = `https://graph.instagram.com/${ver}/${path}`;
+  let r;
+  try { r = method==="GET" ? await fetch(url+"?"+body) : await fetch(url, { method:"POST", body }); }
+  catch(e){ throw new Error("Instagram ని చేరలేకపోయాం. ఇంటర్నెట్ చూడండి. (Could not reach Instagram)"); }
+  const j = await r.json().catch(()=>({}));
+  if (!r.ok || j.error){
+    const e = j.error || {};
+    if (e.code === 190) throw new Error("Instagram token expired. Ask Neehar to update it in ⚙️ Settings.");
+    throw new Error(e.error_user_msg || e.message || ("Instagram error " + r.status));
+  }
+  return j;
+}
+async function uploadTemp(file){
+  // ImgBB keeps the photo for 10 minutes only (expiration=600), just long enough for Instagram to fetch it.
+  const fd = new FormData(); fd.append("image", file);
+  let r;
+  try { r = await fetch(`https://api.imgbb.com/1/upload?expiration=600&key=${encodeURIComponent(store.get("imgbbKey","").trim())}`, { method:"POST", body:fd }); }
+  catch(e){ throw new Error("ఫోటో పంపలేకపోయాం. ఇంటర్నెట్ చూడండి. (Photo upload failed)"); }
+  const j = await r.json().catch(()=>({}));
+  if (!j.success || !j.data?.url) throw new Error("Photo upload failed: " + (j.error?.message || ("HTTP "+r.status)));
+  return j.data.url;
+}
+async function autoPost(){
+  const caption = $("caption").value.trim();
+  showSection("busySection");
+  const step = t => $("busyText").textContent = t;
+  try{
+    if (typeof Stats !== "undefined" && Stats.refreshToken) await Stats.refreshToken();
+    step("1/3 · ఫోటో పంపిస్తున్నాం…");
+    const imageUrl = await uploadTemp(cur.file);
+    let uid = store.get("igUserId","");
+    if (!uid){
+      const me = await igCall("GET", "me", { fields:"user_id,username" });
+      uid = me.user_id || me.id; store.set("igUserId", uid); store.set("igUsername", me.username||"");
+    }
+    step("2/3 · Instagram కి ఇస్తున్నాం…");
+    const box = await igCall("POST", `${uid}/media`, { image_url:imageUrl, caption });
+    for (let i=0; i<20; i++){
+      const st = await igCall("GET", box.id, { fields:"status_code" });
+      if (st.status_code === "FINISHED") break;
+      if (st.status_code === "ERROR" || st.status_code === "EXPIRED") throw new Error("Instagram could not process the photo (" + st.status_code + ")");
+      await sleep(2000);
+    }
+    step("3/3 · పోస్ట్ చేస్తున్నాం…");
+    const pub = await igCall("POST", `${uid}/media_publish`, { creation_id: box.id });
+    let link = "https://www.instagram.com/" + (store.get("igUsername","") || store.get("pageName","shri.mungili").replace(/^@/,"")) + "/";
+    try { const m = await igCall("GET", pub.id, { fields:"permalink" }); if (m.permalink) link = m.permalink; } catch(e){}
+    store.del("statsCache");
+    $("doneImg").src = cur.enhUrl;
+    $("doneLink").href = link;
+    $("doneWho").textContent = "@" + (store.get("igUsername","") || store.get("pageName","shri.mungili").replace(/^@/,"")) + " లో పోస్ట్ అయింది";
+    showSection("doneSection");
+  }catch(e){
+    console.error(e);
+    $("failMsg").textContent = e.message;
+    showSection("failSection");
+  }
+}
+
 async function post(){
+  if (autoReady()) return autoPost();
   const copied = await copyText($("caption").value);
   const data = { files:[cur.file] };
   if (navigator.canShare && navigator.canShare(data)){
@@ -261,10 +338,11 @@ function bindSeg(attr, key){
 }
 
 /* ============ Settings + setup link ============ */
-const SETTING_KEYS = ["pageName","igToken","igVersion","apiKey","model","maxTags","extraTags"];
+const SETTING_KEYS = ["pageName","igToken","imgbbKey","igVersion","apiKey","model","maxTags","extraTags"];
 function openSettings(){
   $("pageName").value = store.get("pageName","@shri.mungili");
   $("igToken").value = store.get("igToken","");
+  $("imgbbKey").value = store.get("imgbbKey","");
   $("igVersion").value = store.get("igVersion", DEFAULT_IG_VERSION);
   $("apiKey").value = store.get("apiKey","");
   $("model").value = store.get("model", DEFAULT_MODEL);
@@ -279,13 +357,15 @@ function saveSettings(){
   const oldTok = store.get("igToken","");
   store.set("pageName", $("pageName").value.trim());
   store.set("igToken", $("igToken").value.trim());
+  store.set("imgbbKey", $("imgbbKey").value.trim());
   store.set("igVersion", $("igVersion").value.trim() || DEFAULT_IG_VERSION);
   store.set("apiKey", $("apiKey").value.trim());
   store.set("model", $("model").value.trim() || DEFAULT_MODEL);
   store.set("maxTags", String(parseInt($("maxTags").value,10) || 5));
   store.set("extraTags", $("extraTags").value.trim());
   store.set("festivals", $("festivals").value);
-  if (oldTok !== store.get("igToken","")){ store.set("igTokenSavedAt", String(Date.now())); store.del("igTokenExpires"); store.del("statsCache"); }
+  if (oldTok !== store.get("igToken","")){ store.set("igTokenSavedAt", String(Date.now())); ["igTokenExpires","statsCache","igUserId","igUsername"].forEach(k => store.del(k)); }
+  updatePostButton();
   $("settings").close(); renderToday(); toast("Saved ✅");
   if (typeof Stats !== "undefined") Stats.onSettingsChanged();
 }
@@ -302,7 +382,7 @@ function importSetupFromHash(){
     const data = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
     SETTING_KEYS.forEach(k => { if (data[k]) store.set(k, data[k]); });
     if (data.festivals) store.set("festivals", data.festivals);
-    if (data.igToken){ store.set("igTokenSavedAt", String(Date.now())); store.del("statsCache"); }
+    if (data.igToken){ store.set("igTokenSavedAt", String(Date.now())); ["statsCache","igUserId","igUsername"].forEach(k => store.del(k)); }
     toast("✅ This device is set up");
   }catch(e){ toast("Setup link is broken. Copy it again."); }
   history.replaceState(null, "", location.pathname);   // remove the token from the address bar
@@ -332,6 +412,9 @@ $("closeSettings").onclick = () => $("settings").close();
 $("copySetup").onclick = copySetupLink;
 $("resetFest").onclick = () => { $("festivals").value = DEFAULT_FESTIVALS; };
 document.querySelectorAll("nav.tabs [data-tab]").forEach(b => b.onclick = () => showTab(b.dataset.tab));
-bindSeg("aspect","aspect"); bindSeg("strength","strength"); bindCompare();
+bindSeg("strength","strength"); bindCompare();
+$("btnDoneNew").onclick = restart;
+$("btnRetry").onclick = autoPost;
+$("btnFailBack").onclick = () => showSection("postSection");
 renderToday();
 window.addEventListener("DOMContentLoaded", () => showTab(store.get("lastTab","tabPost")));
